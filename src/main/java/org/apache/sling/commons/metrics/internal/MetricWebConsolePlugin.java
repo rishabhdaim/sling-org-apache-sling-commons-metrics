@@ -35,6 +35,7 @@ import com.codahale.metrics.Counter;
 import com.codahale.metrics.Gauge;
 import com.codahale.metrics.Histogram;
 import com.codahale.metrics.Meter;
+import com.codahale.metrics.Metered;
 import com.codahale.metrics.Metric;
 import com.codahale.metrics.MetricRegistry;
 import com.codahale.metrics.Snapshot;
@@ -184,22 +185,15 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
         if (meters.isEmpty()) {
             return;
         }
-        pw.println("<br>");
-        pw.println(DIV_CLASS_TABLE);
-        pw.println("<div class='ui-widget-header ui-corner-top buttonGroup'>Meters</div>");
-        pw.println("<table class='nicetable' id='data-meters'>");
-        pw.println(THEAD);
-        pw.println("<tr>");
-        pw.println(TH_CLASS_HEADER_NAME_TH);
-        pw.println(TH_CLASS_HEADER_COUNT_TH);
-        pw.println("<th class='header'>Mean Rate</th>");
-        pw.println("<th class='header'>OneMinuteRate</th>");
-        pw.println("<th class='header'>FiveMinuteRate</th>");
-        pw.println("<th class='header'>FifteenMinuteRate</ th>");
-        pw.println("<th>RateUnit</th>");
-        pw.println(TR);
-        pw.println(THEAD_CLOSE);
-        pw.println(TBODY);
+        startTable(
+                pw,
+                "Meters",
+                TH_CLASS_HEADER_COUNT_TH,
+                "<th class='header'>Mean Rate</th>",
+                "<th class='header'>OneMinuteRate</th>",
+                "<th class='header'>FiveMinuteRate</th>",
+                "<th class='header'>FifteenMinuteRate</ th>",
+                "<th>RateUnit</th>");
 
         String rowClass = "odd";
         for (Map.Entry<String, Meter> e : meters.entrySet()) {
@@ -211,20 +205,14 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             pw.printf(TR_CLASS_S_UI_STATE_DEFAULT_N, rowClass);
 
             pw.printf(TEXT_CELL, htmlText(name));
-            pw.printf(TD_D_TD, m.getCount());
-            pw.printf(TD_F_TD, m.getMeanRate() * rateFactor);
-            pw.printf(TD_F_TD, m.getOneMinuteRate() * rateFactor);
-            pw.printf(TD_F_TD, m.getFiveMinuteRate() * rateFactor);
-            pw.printf(TD_F_TD, m.getFifteenMinuteRate() * rateFactor);
+            printRates(pw, m, rateFactor);
             pw.printf(TEXT_CELL, rateUnit);
 
             pw.println(TR);
             rowClass = "odd".equals(rowClass) ? "even" : "odd";
         }
 
-        pw.println(TBODY_CLOSE);
-        pw.println(TABLE_CLOSE);
-        pw.println(DIV_CLOSE);
+        endTable(pw);
     }
 
     private void addTimerDetails(PrintWriter pw, SortedMap<String, Timer> timers) {
@@ -232,33 +220,26 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             return;
         }
 
-        pw.println("<br>");
-        pw.println(DIV_CLASS_TABLE);
-        pw.println("<div class='ui-widget-header ui-corner-top buttonGroup'>Timers</div>");
-        pw.println("<table class='nicetable' id='data-timers'>");
-        pw.println(THEAD);
-        pw.println("<tr>");
-        pw.println(TH_CLASS_HEADER_NAME_TH);
-        pw.println(TH_CLASS_HEADER_COUNT_TH);
-        pw.println("<th class='header'>Mean Rate</th>");
-        pw.println("<th class='header'>1 min rate</th>");
-        pw.println("<th class='header'>5 mins rate</th>");
-        pw.println("<th class='header'>15 mins rate</th>");
-        pw.println("<th class='header'>50%</th>");
-        pw.println("<th class='header'>Min</th>");
-        pw.println("<th class='header'>Max</th>");
-        pw.println("<th class='header'>Mean</th>");
-        pw.println("<th class='header'>StdDev</th>");
-        pw.println("<th class='header'>75%</th>");
-        pw.println("<th class='header'>95%</th>");
-        pw.println("<th class='header'>98%</th>");
-        pw.println("<th class='header'>99%</th>");
-        pw.println("<th class='header'>999%</th>");
-        pw.println("<th>Rate Unit</th>");
-        pw.println("<th>Duration Unit</th>");
-        pw.println(TR);
-        pw.println(THEAD_CLOSE);
-        pw.println(TBODY);
+        startTable(
+                pw,
+                "Timers",
+                TH_CLASS_HEADER_COUNT_TH,
+                "<th class='header'>Mean Rate</th>",
+                "<th class='header'>1 min rate</th>",
+                "<th class='header'>5 mins rate</th>",
+                "<th class='header'>15 mins rate</th>",
+                "<th class='header'>50%</th>",
+                "<th class='header'>Min</th>",
+                "<th class='header'>Max</th>",
+                "<th class='header'>Mean</th>",
+                "<th class='header'>StdDev</th>",
+                "<th class='header'>75%</th>",
+                "<th class='header'>95%</th>",
+                "<th class='header'>98%</th>",
+                "<th class='header'>99%</th>",
+                "<th class='header'>999%</th>",
+                "<th>Rate Unit</th>",
+                "<th>Duration Unit</th>");
 
         String rowClass = "odd";
         for (Map.Entry<String, Timer> e : timers.entrySet()) {
@@ -275,11 +256,7 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             pw.printf(TR_CLASS_S_UI_STATE_DEFAULT_N, rowClass);
 
             pw.printf(TEXT_CELL, htmlText(name));
-            pw.printf(TD_D_TD, t.getCount());
-            pw.printf(TD_F_TD, t.getMeanRate() * rateFactor);
-            pw.printf(TD_F_TD, t.getOneMinuteRate() * rateFactor);
-            pw.printf(TD_F_TD, t.getFiveMinuteRate() * rateFactor);
-            pw.printf(TD_F_TD, t.getFifteenMinuteRate() * rateFactor);
+            printRates(pw, t, rateFactor);
 
             pw.printf(TD_F_TD, s.getMedian() * durationFactor);
             pw.printf(TD_F_TD, ReportingRegistry.minimum(s).doubleValue() * durationFactor);
@@ -300,9 +277,7 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             rowClass = "odd".equals(rowClass) ? "even" : "odd";
         }
 
-        pw.println(TBODY_CLOSE);
-        pw.println(TABLE_CLOSE);
-        pw.println(DIV_CLOSE);
+        endTable(pw);
     }
 
     private void addHistogramDetails(PrintWriter pw, SortedMap<String, Histogram> histograms) {
@@ -310,27 +285,20 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             return;
         }
 
-        pw.println("<br>");
-        pw.println(DIV_CLASS_TABLE);
-        pw.println("<div class='ui-widget-header ui-corner-top buttonGroup'>Histograms</div>");
-        pw.println("<table class='nicetable' id='data-histograms'>");
-        pw.println(THEAD);
-        pw.println("<tr>");
-        pw.println(TH_CLASS_HEADER_NAME_TH);
-        pw.println(TH_CLASS_HEADER_COUNT_TH);
-        pw.println("<th class='header'>50%</th>");
-        pw.println("<th class='header'>Min</th>");
-        pw.println("<th class='header'>Max</th>");
-        pw.println("<th class='header'>Mean</th>");
-        pw.println("<th class='header'>StdDev</th>");
-        pw.println("<th class='header'>75%</th>");
-        pw.println("<th class='header'>95%</th>");
-        pw.println("<th class='header'>98%</th>");
-        pw.println("<th class='header'>99%</th>");
-        pw.println("<th class='header'>999%</th>");
-        pw.println(TR);
-        pw.println(THEAD_CLOSE);
-        pw.println(TBODY);
+        startTable(
+                pw,
+                "Histograms",
+                TH_CLASS_HEADER_COUNT_TH,
+                "<th class='header'>50%</th>",
+                "<th class='header'>Min</th>",
+                "<th class='header'>Max</th>",
+                "<th class='header'>Mean</th>",
+                "<th class='header'>StdDev</th>",
+                "<th class='header'>75%</th>",
+                "<th class='header'>95%</th>",
+                "<th class='header'>98%</th>",
+                "<th class='header'>99%</th>",
+                "<th class='header'>999%</th>");
 
         String rowClass = "odd";
         for (Map.Entry<String, Histogram> e : histograms.entrySet()) {
@@ -358,26 +326,14 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             rowClass = "odd".equals(rowClass) ? "even" : "odd";
         }
 
-        pw.println(TBODY_CLOSE);
-        pw.println(TABLE_CLOSE);
-        pw.println(DIV_CLOSE);
+        endTable(pw);
     }
 
     private void addCounterDetails(PrintWriter pw, SortedMap<String, Counter> counters) {
         if (counters.isEmpty()) {
             return;
         }
-        pw.println("<br>");
-        pw.println(DIV_CLASS_TABLE);
-        pw.println("<div class='ui-widget-header ui-corner-top buttonGroup'>Counters</div>");
-        pw.println("<table class='nicetable' id='data-counters'>");
-        pw.println(THEAD);
-        pw.println("<tr>");
-        pw.println(TH_CLASS_HEADER_NAME_TH);
-        pw.println(TH_CLASS_HEADER_COUNT_TH);
-        pw.println(TR);
-        pw.println(THEAD_CLOSE);
-        pw.println(TBODY);
+        startTable(pw, "Counters", TH_CLASS_HEADER_COUNT_TH);
 
         String rowClass = "odd";
         for (Map.Entry<String, Counter> e : counters.entrySet()) {
@@ -393,9 +349,7 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             rowClass = "odd".equals(rowClass) ? "even" : "odd";
         }
 
-        pw.println(TBODY_CLOSE);
-        pw.println(TABLE_CLOSE);
-        pw.println(DIV_CLOSE);
+        endTable(pw);
     }
 
     private void addGaugeDetails(PrintWriter pw, SortedMap<String, Gauge> gauges) {
@@ -403,17 +357,7 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             return;
         }
 
-        pw.println("<br>");
-        pw.println(DIV_CLASS_TABLE);
-        pw.println("<div class='ui-widget-header ui-corner-top buttonGroup'>Gauges</div>");
-        pw.println("<table class='nicetable' id='data-gauges'>");
-        pw.println(THEAD);
-        pw.println("<tr>");
-        pw.println(TH_CLASS_HEADER_NAME_TH);
-        pw.println("<th class='header'>Value</th>");
-        pw.println(TR);
-        pw.println(THEAD_CLOSE);
-        pw.println(TBODY);
+        startTable(pw, "Gauges", "<th class='header'>Value</th>");
 
         String rowClass = "odd";
         for (Map.Entry<String, Gauge> e : gauges.entrySet()) {
@@ -429,9 +373,37 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
             rowClass = "odd".equals(rowClass) ? "even" : "odd";
         }
 
+        endTable(pw);
+    }
+
+    private static void startTable(PrintWriter pw, String title, String... columns) {
+        pw.println("<br>");
+        pw.println(DIV_CLASS_TABLE);
+        pw.printf("<div class='ui-widget-header ui-corner-top buttonGroup'>%s</div>%n", title);
+        pw.printf("<table class='nicetable' id='data-%s'>%n", title.toLowerCase(Locale.ROOT));
+        pw.println(THEAD);
+        pw.println("<tr>");
+        pw.println(TH_CLASS_HEADER_NAME_TH);
+        for (String column : columns) {
+            pw.println(column);
+        }
+        pw.println(TR);
+        pw.println(THEAD_CLOSE);
+        pw.println(TBODY);
+    }
+
+    private static void endTable(PrintWriter pw) {
         pw.println(TBODY_CLOSE);
         pw.println(TABLE_CLOSE);
         pw.println(DIV_CLOSE);
+    }
+
+    private static void printRates(PrintWriter pw, Metered metric, double factor) {
+        pw.printf(TD_D_TD, metric.getCount());
+        pw.printf(TD_F_TD, metric.getMeanRate() * factor);
+        pw.printf(TD_F_TD, metric.getOneMinuteRate() * factor);
+        pw.printf(TD_F_TD, metric.getFiveMinuteRate() * factor);
+        pw.printf(TD_F_TD, metric.getFifteenMinuteRate() * factor);
     }
 
     // ~----------------------------------------------< internal >

@@ -20,6 +20,7 @@ package org.apache.sling.commons.metrics.internal;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Hashtable;
 import java.util.List;
@@ -50,8 +51,9 @@ import org.apache.sling.commons.metrics.reporting.MetricSource;
 import org.apache.sling.commons.metrics.reporting.MetricsView;
 import org.apache.sling.testing.mock.osgi.junit5.OsgiContext;
 import org.apache.sling.testing.mock.osgi.junit5.OsgiContextExtension;
-import org.junit.Assert;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -65,41 +67,41 @@ import org.osgi.framework.ServiceRegistration;
 
 /** Tests reporting services in {@link MetricWebConsolePlugin}. */
 @ExtendWith(OsgiContextExtension.class)
-public class ReportingWebConsoleTest {
+class ReportingWebConsoleTest {
     private final OsgiContext osgi = new OsgiContext();
     private BundleContext context;
     private AggregatedMetricsView view;
     private MetricWebConsolePlugin plugin;
 
     @BeforeEach
-    public void setUp() {
+    void setUp() {
         context = osgi.bundleContext();
         view = new AggregatedMetricsView(context);
         plugin = new MetricWebConsolePlugin(view, new GaugeReads(5000));
     }
 
     @AfterEach
-    public void tearDown() {
+    void tearDown() {
         plugin.deactivate();
         view.deactivate();
     }
 
     @Test
-    public void closesNativeTrackerIfOpeningSourceTrackerFails() throws Exception {
+    void closesNativeTrackerIfOpeningSourceTrackerFails() throws Exception {
         BundleContext failingContext = Mockito.mock(BundleContext.class, AdditionalAnswers.delegatesTo(context));
         IllegalStateException failure = new IllegalStateException("test tracker setup failure");
         Mockito.doThrow(failure)
                 .when(failingContext)
                 .addServiceListener(Mockito.any(ServiceListener.class), Mockito.contains(MetricSource.class.getName()));
 
-        Assert.assertSame(
+        Assertions.assertSame(
                 failure,
-                Assert.assertThrows(IllegalStateException.class, () -> new AggregatedMetricsView(failingContext)));
+                Assertions.assertThrows(IllegalStateException.class, () -> new AggregatedMetricsView(failingContext)));
         Mockito.verify(failingContext).removeServiceListener(Mockito.any(ServiceListener.class));
     }
 
     @Test
-    public void reportsMixedSourcesAndRemovesOnlyTheUnregisteredSource() {
+    void reportsMixedSourcesAndRemovesOnlyTheUnregisteredSource() {
         register("sling", 3, 10);
         MetricRegistry nativeSling = new MetricRegistry();
         nativeSling.counter("nativeOnly").inc();
@@ -112,26 +114,26 @@ public class ReportingWebConsoleTest {
         ServiceRegistration<MetricSource> oak = register("oak", 4, 30);
         ServiceRegistration<MetricSource> other = register("other", 4, 40);
 
-        Assert.assertEquals(
+        Assertions.assertEquals(
                 30,
                 plugin.getConsolidatedRegistry().getCounters().get("oak:count").getCount());
-        Assert.assertTrue(print(Format.TEXT).contains("other:count"));
-        Assert.assertEquals(
+        Assertions.assertTrue(print(Format.TEXT).contains("other:count"));
+        Assertions.assertEquals(
                 5, ((Map<?, ?>) new JSONParser(print(Format.JSON)).getParsed().get("counters")).size());
-        Assert.assertEquals(9, count("oak:onlyLegacy"));
-        Assert.assertTrue(print(Format.TEXT).contains("sling:nativeOnly"));
+        Assertions.assertEquals(9, count("oak:onlyLegacy"));
+        Assertions.assertTrue(print(Format.TEXT).contains("sling:nativeOnly"));
 
         other.unregister();
-        Assert.assertFalse(print(Format.JSON).contains("other:count"));
-        Assert.assertTrue(print(Format.TEXT).contains("sling:count"));
+        Assertions.assertFalse(print(Format.JSON).contains("other:count"));
+        Assertions.assertTrue(print(Format.TEXT).contains("sling:count"));
         oak.unregister();
-        Assert.assertEquals(
+        Assertions.assertEquals(
                 20,
                 plugin.getConsolidatedRegistry().getCounters().get("oak:count").getCount());
     }
 
     @Test
-    public void keepsNativeMetricsWhenReportingSourcesAreUnrelatedOrFail() {
+    void keepsNativeMetricsWhenReportingSourcesAreUnrelatedOrFail() {
         MetricRegistry nativeRegistry = new MetricRegistry();
         nativeRegistry.counter("native").inc(11);
         context.registerService(MetricRegistry.class, nativeRegistry, new Hashtable<>(Map.of("name", "sling")));
@@ -150,27 +152,27 @@ public class ReportingWebConsoleTest {
                 },
                 new Hashtable<>(Map.of(MetricSource.NAME, "sling", Constants.SERVICE_RANKING, 4)));
 
-        Assert.assertEquals(
+        Assertions.assertEquals(
                 11,
                 plugin.getConsolidatedRegistry()
                         .getCounters()
                         .get("sling:native")
                         .getCount());
-        Assert.assertEquals(
+        Assertions.assertEquals(
                 21,
                 plugin.getConsolidatedRegistry().getCounters().get("oak:count").getCount());
-        Assert.assertFalse(print(Format.JSON).contains("oak:partial"));
-        Assert.assertTrue(print(Format.TEXT).contains("sling:native"));
+        Assertions.assertFalse(print(Format.JSON).contains("oak:partial"));
+        Assertions.assertTrue(print(Format.TEXT).contains("sling:native"));
     }
 
     @Test
-    public void keepsNativeMetersMissingFromASameNamedSource() {
+    void keepsNativeMetersMissingFromASameNamedSource() {
         MetricRegistry nativeRegistry = new MetricRegistry();
         nativeRegistry.meter("events").mark(11);
         nativeRegistry.counter("count").inc(11);
         context.registerService(MetricRegistry.class, nativeRegistry, new Hashtable<>(Map.of("name", "sling")));
 
-        Assert.assertTrue(plugin.getConsolidatedRegistry().getMeters().containsKey("sling:events"));
+        Assertions.assertTrue(plugin.getConsolidatedRegistry().getMeters().containsKey("sling:events"));
         context.registerService(
                 MetricSource.class,
                 sink -> {
@@ -179,14 +181,14 @@ public class ReportingWebConsoleTest {
                 },
                 new Hashtable<>(Map.of(MetricSource.NAME, "sling")));
 
-        Assert.assertTrue(plugin.getConsolidatedRegistry().getMeters().containsKey("sling:events"));
-        Assert.assertEquals(17, count("sling:count"));
-        Assert.assertTrue(print(Format.JSON).contains("sling:events"));
-        Assert.assertTrue(print(Format.TEXT).contains("sling:events"));
+        Assertions.assertTrue(plugin.getConsolidatedRegistry().getMeters().containsKey("sling:events"));
+        Assertions.assertEquals(17, count("sling:count"));
+        Assertions.assertTrue(print(Format.JSON).contains("sling:events"));
+        Assertions.assertTrue(print(Format.TEXT).contains("sling:events"));
     }
 
     @Test
-    public void keepsMetricsUniqueToAnotherNativeRegistryWithTheSameName() {
+    void keepsMetricsUniqueToAnotherNativeRegistryWithTheSameName() {
         MetricRegistry first = new MetricRegistry();
         first.counter("count").inc(11);
         var firstRegistration =
@@ -195,7 +197,7 @@ public class ReportingWebConsoleTest {
         second.counter("unique").inc(21);
         context.registerService(MetricRegistry.class, second, new Hashtable<>(Map.of("name", "shared")));
 
-        Assert.assertEquals(21, count("shared:unique"));
+        Assertions.assertEquals(21, count("shared:unique"));
         context.registerService(
                 MetricSource.class,
                 sink -> sink.counter("count", "Counter", 11),
@@ -205,49 +207,50 @@ public class ReportingWebConsoleTest {
                         MetricSource.ORIGINAL_SERVICE_ID,
                         firstRegistration.getReference().getProperty(Constants.SERVICE_ID))));
 
-        Assert.assertTrue(plugin.getConsolidatedRegistry().getCounters().containsKey("shared:unique"));
-        Assert.assertEquals(21, count("shared:unique"));
+        Assertions.assertTrue(plugin.getConsolidatedRegistry().getCounters().containsKey("shared:unique"));
+        Assertions.assertEquals(21, count("shared:unique"));
     }
 
     @Test
-    public void reordersSourcesAfterPriorityAndRankingChanges() {
+    void reordersSourcesAfterPriorityAndRankingChanges() {
         ServiceRegistration<MetricSource> first = register("shared", 4, 10);
         ServiceRegistration<MetricSource> second = register("shared", 4, 20);
-        Assert.assertEquals(10, count("shared:count"));
+        Assertions.assertEquals(10, count("shared:count"));
 
         second.setProperties(new Hashtable<>(Map.of(
                 MetricSource.NAME, "shared", Constants.SERVICE_RANKING, 5, MetricSource.ORIGINAL_SERVICE_ID, 100L)));
-        Assert.assertEquals(20, count("shared:count"));
+        Assertions.assertEquals(20, count("shared:count"));
 
         first.setProperties(new Hashtable<>(
                 Map.of(MetricSource.NAME, "shared", MetricSource.PRIORITY, 1, MetricSource.ORIGINAL_SERVICE_ID, 100L)));
-        Assert.assertEquals(10, count("shared:count"));
+        Assertions.assertEquals(10, count("shared:count"));
 
         second.setProperties(new Hashtable<>(
                 Map.of(MetricSource.NAME, "shared", MetricSource.PRIORITY, 1, MetricSource.ORIGINAL_SERVICE_ID, 100L)));
-        Assert.assertEquals(10, count("shared:count"));
+        Assertions.assertEquals(10, count("shared:count"));
 
         second.setProperties(new Hashtable<>(
                 Map.of(MetricSource.NAME, "shared", MetricSource.PRIORITY, 1, MetricSource.ORIGINAL_SERVICE_ID, 99L)));
-        Assert.assertEquals(20, count("shared:count"));
+        Assertions.assertEquals(20, count("shared:count"));
     }
 
     @Test
-    public void ignoresInvalidNamesAndKeepsFirstMetricOnQualifiedNameCollision() {
+    void ignoresInvalidNamesAndKeepsFirstMetricOnQualifiedNameCollision() {
         register("  ", 0, 9);
-        context.registerService(MetricSource.class, sink -> Assert.fail("Unnamed source was collected"), null);
+        context.registerService(MetricSource.class, sink -> Assertions.fail("Unnamed source was collected"), null);
         context.registerService(
                 MetricSource.class,
                 sink -> sink.counter("nested:count", "Counter", 16),
                 new Hashtable<>(Map.of(MetricSource.NAME, "test", Constants.SERVICE_RANKING, 1)));
         register("test:nested", 0, 27);
 
-        Assert.assertEquals(16, count("test:nested:count"));
-        Assert.assertEquals(1, plugin.getConsolidatedRegistry().getCounters().size());
+        Assertions.assertEquals(16, count("test:nested:count"));
+        Assertions.assertEquals(
+                1, plugin.getConsolidatedRegistry().getCounters().size());
     }
 
     @Test
-    public void preservesSnapshotPrecisionAndTimerUnitsWithoutRereadingStatistics() {
+    void preservesSnapshotPrecisionAndTimerUnitsWithoutRereadingStatistics() {
         long exact = (1L << 53) + 1;
         AtomicInteger quantileReads = new AtomicInteger();
         context.registerService(
@@ -275,28 +278,28 @@ public class ReportingWebConsoleTest {
                 new Hashtable<>(Map.of(MetricSource.NAME, "test")));
 
         String json = print(Format.JSON);
-        Assert.assertEquals(18, quantileReads.get());
-        Assert.assertTrue(json.contains(Long.toString(exact)));
-        Assert.assertTrue(json.contains("0.25"));
+        Assertions.assertEquals(18, quantileReads.get());
+        Assertions.assertTrue(json.contains(Long.toString(exact)));
+        Assertions.assertTrue(json.contains("0.25"));
         Map<?, ?> timers = (Map<?, ?>) new JSONParser(json).getParsed().get("timers");
         Map<?, ?> timer = (Map<?, ?>) timers.get("test:timer");
-        Assert.assertEquals(500.0, ((Number) timer.get("max")).doubleValue(), 0.000001);
-        Assert.assertEquals("milliseconds", timer.get("duration_units"));
-        Assert.assertEquals(7, ((Number) timer.get("count")).intValue());
-        Assert.assertEquals(2.0, ((Number) timer.get("m1_rate")).doubleValue(), 0);
-        Assert.assertEquals(3.0, ((Number) timer.get("m5_rate")).doubleValue(), 0);
-        Assert.assertEquals(4.0, ((Number) timer.get("m15_rate")).doubleValue(), 0);
+        Assertions.assertEquals(500.0, ((Number) timer.get("max")).doubleValue(), 0.000001);
+        Assertions.assertEquals("milliseconds", timer.get("duration_units"));
+        Assertions.assertEquals(7, ((Number) timer.get("count")).intValue());
+        Assertions.assertEquals(2.0, ((Number) timer.get("m1_rate")).doubleValue(), 0);
+        Assertions.assertEquals(3.0, ((Number) timer.get("m5_rate")).doubleValue(), 0);
+        Assertions.assertEquals(4.0, ((Number) timer.get("m15_rate")).doubleValue(), 0);
         String text = print(Format.TEXT);
-        Assert.assertEquals(
+        Assertions.assertEquals(
                 1,
                 text.lines().filter(line -> line.startsWith("-- Histograms ")).count());
-        Assert.assertTrue(text.contains("min = 0.25"));
-        Assert.assertTrue(text.contains("max = 0.75"));
-        Assert.assertTrue(text.contains(Long.toString(exact)));
+        Assertions.assertTrue(text.contains("min = 0.25"));
+        Assertions.assertTrue(text.contains("max = 0.75"));
+        Assertions.assertTrue(text.contains(Long.toString(exact)));
     }
 
     @Test
-    public void escapesMetricNamesAndGaugeValuesInHtml() throws Exception {
+    void escapesMetricNamesAndGaugeValuesInHtml() throws Exception {
         MetricRegistry registry = new MetricRegistry();
         registry.register("name<&>", (Gauge<String>) () -> "value<&>");
         context.registerService(MetricRegistry.class, registry, null);
@@ -306,12 +309,12 @@ public class ReportingWebConsoleTest {
 
         plugin.doGet(null, response);
 
-        Assert.assertTrue(body.toString().contains("<td>name&lt;&amp;&gt;</td>"));
-        Assert.assertTrue(body.toString().contains("<td>value&lt;&amp;&gt;</td>"));
+        Assertions.assertTrue(body.toString().contains("<td>name&lt;&amp;&gt;</td>"));
+        Assertions.assertTrue(body.toString().contains("<td>value&lt;&amp;&gt;</td>"));
     }
 
     @Test
-    public void reportsRatesAndOmitsInstrumentsWithIncompleteStatistics() {
+    void reportsRatesAndOmitsInstrumentsWithIncompleteStatistics() {
         var readings = new MetricSource.Rates(1, 2, 3, 4);
         var distribution = new TestDistribution(1, 2, OptionalLong.of(1), new AtomicInteger());
         context.registerService(
@@ -346,38 +349,38 @@ public class ReportingWebConsoleTest {
 
         var registry = plugin.getConsolidatedRegistry();
         var meter = registry.getMeters().get("test:events");
-        Assert.assertEquals(1, registry.getMeters().size());
-        Assert.assertEquals(5, meter.getCount());
-        Assert.assertEquals(1, meter.getMeanRate(), 0);
-        Assert.assertEquals(2, meter.getOneMinuteRate(), 0);
-        Assert.assertEquals(3, meter.getFiveMinuteRate(), 0);
-        Assert.assertEquals(4, meter.getFifteenMinuteRate(), 0);
-        Assert.assertTrue(registry.getHistograms().isEmpty());
-        Assert.assertEquals(1, registry.getTimers().size());
-        Assert.assertEquals(
+        Assertions.assertEquals(1, registry.getMeters().size());
+        Assertions.assertEquals(5, meter.getCount());
+        Assertions.assertEquals(1, meter.getMeanRate(), 0);
+        Assertions.assertEquals(2, meter.getOneMinuteRate(), 0);
+        Assertions.assertEquals(3, meter.getFiveMinuteRate(), 0);
+        Assertions.assertEquals(4, meter.getFifteenMinuteRate(), 0);
+        Assertions.assertTrue(registry.getHistograms().isEmpty());
+        Assertions.assertEquals(1, registry.getTimers().size());
+        Assertions.assertEquals(
                 1_000_000, registry.getTimers().get("test:timed").getSnapshot().getMin());
     }
 
     @Test
-    public void capturesRawBucketsIndependentlyOfTheSourceList() {
+    void capturesRawBucketsIndependentlyOfTheSourceList() {
         MetricSource.Bucket first = new MetricSource.Bucket(0.25, 4);
         List<MetricSource.Bucket> source = new ArrayList<>(List.of(first));
         MetricSource.Buckets histogram = new MetricSource.Buckets(source, 0.75);
         MetricSource.Buckets timer = new MetricSource.Buckets(source, 0.75, TimeUnit.SECONDS);
         source.add(new MetricSource.Bucket(Double.POSITIVE_INFINITY, 8));
 
-        Assert.assertEquals(List.of(first), histogram.values());
-        Assert.assertTrue(histogram.unit().isEmpty());
-        Assert.assertEquals(Optional.of(TimeUnit.SECONDS), timer.unit());
-        Assert.assertEquals(0.75, timer.sum(), 0);
-        Assert.assertEquals(0.25, timer.values().get(0).upperBound(), 0);
-        Assert.assertEquals(4, timer.values().get(0).count());
+        Assertions.assertEquals(List.of(first), histogram.values());
+        Assertions.assertTrue(histogram.unit().isEmpty());
+        Assertions.assertEquals(Optional.of(TimeUnit.SECONDS), timer.unit());
+        Assertions.assertEquals(0.75, timer.sum(), 0);
+        Assertions.assertEquals(0.25, timer.values().get(0).upperBound(), 0);
+        Assertions.assertEquals(4, timer.values().get(0).count());
         List<MetricSource.Bucket> captured = timer.values();
-        Assert.assertThrows(UnsupportedOperationException.class, captured::clear);
+        Assertions.assertThrows(UnsupportedOperationException.class, captured::clear);
     }
 
     @Test
-    public void failedGaugeDoesNotHideHealthyReadings() {
+    void failedGaugeDoesNotHideHealthyReadings() {
         context.registerService(
                 MetricSource.class,
                 sink -> {
@@ -388,12 +391,12 @@ public class ReportingWebConsoleTest {
                 },
                 new Hashtable<>(Map.of(MetricSource.NAME, "test")));
         var gauges = plugin.getConsolidatedRegistry().getGauges();
-        Assert.assertFalse(gauges.containsKey("test:failing"));
-        Assert.assertEquals(9, gauges.get("test:ready").getValue());
+        Assertions.assertFalse(gauges.containsKey("test:failing"));
+        Assertions.assertEquals(9, gauges.get("test:ready").getValue());
     }
 
     @Test
-    public void usesNativeGaugeWhenPreferredGaugeFails() {
+    void usesNativeGaugeWhenPreferredGaugeFails() {
         MetricRegistry nativeRegistry = new MetricRegistry();
         nativeRegistry.register("depth", (Gauge<Integer>) () -> 42);
         context.registerService(MetricRegistry.class, nativeRegistry, new Hashtable<>(Map.of("name", "sling")));
@@ -404,13 +407,13 @@ public class ReportingWebConsoleTest {
                 }),
                 new Hashtable<>(Map.of(MetricSource.NAME, "sling")));
 
-        Assert.assertEquals(
+        Assertions.assertEquals(
                 42,
                 plugin.getConsolidatedRegistry().getGauges().get("sling:depth").getValue());
     }
 
     @Test
-    public void doesNotReadFailedProjectionAgainThroughItsOriginalRegistry() {
+    void doesNotReadFailedProjectionAgainThroughItsOriginalRegistry() {
         AtomicInteger reads = new AtomicInteger();
         Gauge<Integer> gauge = () -> {
             reads.incrementAndGet();
@@ -434,14 +437,14 @@ public class ReportingWebConsoleTest {
                         nativeService.getReference().getProperty(Constants.SERVICE_ID))));
 
         var rendered = plugin.getConsolidatedRegistry();
-        Assert.assertTrue(rendered.getGauges().isEmpty());
-        Assert.assertEquals(1, rendered.getCounters().size());
-        Assert.assertEquals(9, rendered.getCounters().get("sling:count").getCount());
-        Assert.assertEquals(1, reads.get());
+        Assertions.assertTrue(rendered.getGauges().isEmpty());
+        Assertions.assertEquals(1, rendered.getCounters().size());
+        Assertions.assertEquals(9, rendered.getCounters().get("sling:count").getCount());
+        Assertions.assertEquals(1, reads.get());
     }
 
     @Test
-    public void doesNotReadShadowedNativeSnapshots() {
+    void doesNotReadShadowedNativeSnapshots() {
         AtomicInteger snapshots = new AtomicInteger();
         MetricRegistry nativeRegistry = new MetricRegistry();
         Timer timer = nativeRegistry.register("count", new Timer(new UniformReservoir()) {
@@ -454,17 +457,18 @@ public class ReportingWebConsoleTest {
         context.registerService(MetricRegistry.class, nativeRegistry, new Hashtable<>(Map.of("name", "sling")));
         ServiceRegistration<MetricSource> projected = register("sling", 4, 17);
 
-        Assert.assertEquals(17, count("sling:count"));
-        Assert.assertEquals(0, snapshots.get());
+        Assertions.assertEquals(17, count("sling:count"));
+        Assertions.assertEquals(0, snapshots.get());
         projected.unregister();
-        Assert.assertSame(timer, plugin.getConsolidatedRegistry().getTimers().get("sling:count"));
-        Assert.assertEquals(0, snapshots.get());
-        Assert.assertTrue(print(Format.TEXT).contains("sling:count"));
-        Assert.assertEquals(1, snapshots.get());
+        Assertions.assertSame(
+                timer, plugin.getConsolidatedRegistry().getTimers().get("sling:count"));
+        Assertions.assertEquals(0, snapshots.get());
+        Assertions.assertTrue(print(Format.TEXT).contains("sling:count"));
+        Assertions.assertEquals(1, snapshots.get());
     }
 
     @Test
-    public void preservesSuccessfulNullWithoutReadingTheNativeGaugeAgain() {
+    void preservesSuccessfulNullWithoutReadingTheNativeGaugeAgain() {
         AtomicInteger reads = new AtomicInteger();
         MetricRegistry registry = new MetricRegistry();
         Gauge<String> gauge = registry.register("depth", (Gauge<String>) () -> {
@@ -485,14 +489,14 @@ public class ReportingWebConsoleTest {
         Map<?, ?> gauges =
                 (Map<?, ?>) new JSONParser(print(Format.JSON)).getParsed().get("gauges");
         Map<?, ?> depth = (Map<?, ?>) gauges.get("sling:depth");
-        Assert.assertNotNull(depth);
-        Assert.assertTrue(depth.containsKey("value"));
-        Assert.assertNull(depth.get("value"));
-        Assert.assertEquals(1, reads.get());
+        Assertions.assertNotNull(depth);
+        Assertions.assertTrue(depth.containsKey("value"));
+        Assertions.assertNull(depth.get("value"));
+        Assertions.assertEquals(1, reads.get());
     }
 
     @Test
-    public void rejectsNonFiniteProjectedStatisticsWithoutLosingHealthyReadings() {
+    void rejectsNonFiniteProjectedStatisticsWithoutLosingHealthyReadings() {
         var validRates = Optional.of(new MetricSource.Rates(1, 2, 3, 4));
         var invalidRates = Optional.of(new MetricSource.Rates(1, 2, Double.POSITIVE_INFINITY, 4));
         var distribution = new MissingStatistic("unused");
@@ -527,18 +531,18 @@ public class ReportingWebConsoleTest {
         context.registerService(MetricRegistry.class, registry, new Hashtable<>(Map.of(MetricSource.NAME, "test")));
 
         String json = print(Format.JSON);
-        Assert.assertFalse(json.contains("test:bad"));
-        Assert.assertFalse(json.contains("NaN"));
-        Assert.assertFalse(json.contains("Infinity"));
+        Assertions.assertFalse(json.contains("test:bad"));
+        Assertions.assertFalse(json.contains("NaN"));
+        Assertions.assertFalse(json.contains("Infinity"));
         var parsed = new JSONParser(json).getParsed();
         var counters = (Map<?, ?>) parsed.get("counters");
         var histograms = (Map<?, ?>) parsed.get("histograms");
-        Assert.assertEquals(7, ((Number) ((Map<?, ?>) counters.get("test:healthy")).get("count")).intValue());
-        Assert.assertEquals(9, ((Number) ((Map<?, ?>) histograms.get("test:fallback")).get("count")).intValue());
+        Assertions.assertEquals(7, ((Number) ((Map<?, ?>) counters.get("test:healthy")).get("count")).intValue());
+        Assertions.assertEquals(9, ((Number) ((Map<?, ?>) histograms.get("test:fallback")).get("count")).intValue());
     }
 
     @Test
-    public void honorsAdapterOnlyAndCountOnlyReaders() {
+    void honorsAdapterOnlyAndCountOnlyReaders() {
         MetricRegistry registry = new MetricRegistry();
         Meter meter = registry.register("events", new Meter() {
             @Override
@@ -552,7 +556,7 @@ public class ReportingWebConsoleTest {
         context.registerService(
                 MetricSource.class,
                 sink -> {
-                    Assert.assertFalse(sink.needsRates());
+                    Assertions.assertFalse(sink.needsRates());
                     sink.counter("projected", "Counter", 1);
                 },
                 new Hashtable<>(Map.of(
@@ -561,8 +565,8 @@ public class ReportingWebConsoleTest {
                         MetricSource.ORIGINAL_SERVICE_ID,
                         nativeService.getReference().getProperty(Constants.SERVICE_ID))));
 
-        Assert.assertEquals(List.of("alias:projected"), countOnlyReadings(false));
-        Assert.assertEquals(List.of("native:projected", "native:events"), countOnlyReadings(true));
+        Assertions.assertEquals(List.of("alias:projected"), countOnlyReadings(false));
+        Assertions.assertEquals(List.of("native:projected", "native:events"), countOnlyReadings(true));
     }
 
     private List<String> countOnlyReadings(boolean includeNative) {
@@ -594,21 +598,21 @@ public class ReportingWebConsoleTest {
     }
 
     @Test
-    public void limitsCollisionWarningsIndependentlyAndExpiresOldNames() {
+    void limitsCollisionWarningsIndependentlyAndExpiresOldNames() {
         WarningLimiter warnings = new WarningLimiter();
-        Assert.assertTrue(warnings.shouldWarn("first", 0));
-        Assert.assertTrue(warnings.shouldWarn("second", 0));
-        Assert.assertFalse(warnings.shouldWarn("first", 1));
-        Assert.assertFalse(warnings.shouldWarn("second", 1));
+        Assertions.assertTrue(warnings.shouldWarn("first", 0));
+        Assertions.assertTrue(warnings.shouldWarn("second", 0));
+        Assertions.assertFalse(warnings.shouldWarn("first", 1));
+        Assertions.assertFalse(warnings.shouldWarn("second", 1));
         for (int i = 0; i < 254; i++) {
-            Assert.assertTrue(warnings.shouldWarn("name" + i, 1));
+            Assertions.assertTrue(warnings.shouldWarn("name" + i, 1));
         }
-        Assert.assertFalse(warnings.shouldWarn("overflow", 1));
-        Assert.assertTrue(warnings.shouldWarn("overflow", TimeUnit.MINUTES.toNanos(1)));
+        Assertions.assertFalse(warnings.shouldWarn("overflow", 1));
+        Assertions.assertTrue(warnings.shouldWarn("overflow", TimeUnit.MINUTES.toNanos(1)));
     }
 
     @Test
-    public void preservesBlankAndMissingNativeRegistryNames() {
+    void preservesBlankAndMissingNativeRegistryNames() {
         MetricRegistry blank = new MetricRegistry();
         blank.counter("requests").inc(3);
         context.registerService(MetricRegistry.class, blank, new Hashtable<>(Map.of("name", "")));
@@ -622,13 +626,13 @@ public class ReportingWebConsoleTest {
                 new Hashtable<>(Map.of(MetricSource.NAME, "registry-" + id, MetricSource.ORIGINAL_SERVICE_ID, id)));
 
         var counters = plugin.getConsolidatedRegistry().getCounters();
-        Assert.assertEquals(2, counters.size());
-        Assert.assertEquals(3, counters.get(":requests").getCount());
-        Assert.assertEquals(7, counters.get("requests").getCount());
+        Assertions.assertEquals(2, counters.size());
+        Assertions.assertEquals(3, counters.get(":requests").getCount());
+        Assertions.assertEquals(7, counters.get("requests").getCount());
     }
 
     @Test
-    public void preservesOverlappingNativeGaugeReads() throws Exception {
+    void preservesOverlappingNativeGaugeReads() throws Exception {
         CountDownLatch firstStarted = new CountDownLatch(1);
         Semaphore release = new Semaphore(0);
         AtomicInteger calls = new AtomicInteger();
@@ -648,14 +652,14 @@ public class ReportingWebConsoleTest {
                     .getGauges()
                     .get("native:ready")
                     .getValue());
-            Assert.assertTrue(firstStarted.await(5, TimeUnit.SECONDS));
+            Assertions.assertTrue(firstStarted.await(5, TimeUnit.SECONDS));
             var second = callers.submit(() -> plugin.getConsolidatedRegistry()
                     .getGauges()
                     .get("native:ready")
                     .getValue());
-            Assert.assertEquals(9, second.get(5, TimeUnit.SECONDS));
+            Assertions.assertEquals(9, second.get(5, TimeUnit.SECONDS));
             release.release();
-            Assert.assertEquals(9, first.get(5, TimeUnit.SECONDS));
+            Assertions.assertEquals(9, first.get(5, TimeUnit.SECONDS));
         } finally {
             release.release();
             callers.shutdownNow();
@@ -663,7 +667,7 @@ public class ReportingWebConsoleTest {
     }
 
     @Test
-    public void doesNotQueueGaugeReadsWhenAllWorkersAreBlocked() throws InterruptedException {
+    void doesNotQueueGaugeReadsWhenAllWorkersAreBlocked() throws InterruptedException {
         useProductionGaugeDeadline();
         CountDownLatch started = new CountDownLatch(4);
         Semaphore release = new Semaphore(0);
@@ -688,19 +692,19 @@ public class ReportingWebConsoleTest {
         try {
             var gauges = plugin.getConsolidatedRegistry().getGauges();
             for (int i = 0; i < 4; i++) {
-                Assert.assertFalse(gauges.containsKey("test:blocked-" + i));
+                Assertions.assertFalse(gauges.containsKey("test:blocked-" + i));
             }
-            Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
-            Assert.assertFalse(gauges.containsKey("test:overflow"));
-            Assert.assertEquals(0, rejectedReads.get());
-            Assert.assertEquals(9, gauges.get("native:ready").getValue());
+            Assertions.assertTrue(started.await(5, TimeUnit.SECONDS));
+            Assertions.assertFalse(gauges.containsKey("test:overflow"));
+            Assertions.assertEquals(0, rejectedReads.get());
+            Assertions.assertEquals(9, gauges.get("native:ready").getValue());
         } finally {
             release.release(4);
         }
     }
 
     @Test
-    public void keepsSharedGaugeReadWhenTheFirstCallerIsInterrupted() throws Exception {
+    void keepsSharedGaugeReadWhenTheFirstCallerIsInterrupted() throws Exception {
         Semaphore release = new Semaphore(0);
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch joining = new CountDownLatch(1);
@@ -712,7 +716,7 @@ public class ReportingWebConsoleTest {
                     release.acquire();
                     return 7;
                 });
-                Assert.assertTrue(Thread.currentThread().isInterrupted());
+                Assertions.assertTrue(Thread.currentThread().isInterrupted());
                 return result;
             });
             FutureTask<Gauge<?>> second = new FutureTask<>(() -> reads.read(source, "gauge", () -> 9));
@@ -720,13 +724,13 @@ public class ReportingWebConsoleTest {
             Thread waiter = new Thread(second);
             owner.start();
             try {
-                Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
+                Assertions.assertTrue(started.await(5, TimeUnit.SECONDS));
                 waiter.start();
-                Assert.assertTrue(joining.await(5, TimeUnit.SECONDS));
+                Assertions.assertTrue(joining.await(5, TimeUnit.SECONDS));
                 owner.interrupt();
-                Assert.assertNull(first.get(5, TimeUnit.SECONDS));
+                Assertions.assertNull(first.get(5, TimeUnit.SECONDS));
                 release.release();
-                Assert.assertEquals(7, second.get(5, TimeUnit.SECONDS).getValue());
+                Assertions.assertEquals(7, second.get(5, TimeUnit.SECONDS).getValue());
             } finally {
                 release.release();
                 owner.join(5000);
@@ -736,7 +740,7 @@ public class ReportingWebConsoleTest {
     }
 
     @Test
-    public void preservesInterruptionWhileWaitingForGauge() {
+    void preservesInterruptionWhileWaitingForGauge() {
         CountDownLatch release = new CountDownLatch(1);
         context.registerService(
                 MetricSource.class,
@@ -747,8 +751,8 @@ public class ReportingWebConsoleTest {
                 new Hashtable<>(Map.of(MetricSource.NAME, "test")));
         Thread.currentThread().interrupt();
         try {
-            Assert.assertFalse(plugin.getConsolidatedRegistry().getGauges().containsKey("test:waiting"));
-            Assert.assertTrue(Thread.currentThread().isInterrupted());
+            Assertions.assertFalse(plugin.getConsolidatedRegistry().getGauges().containsKey("test:waiting"));
+            Assertions.assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
             release.countDown();
@@ -756,7 +760,7 @@ public class ReportingWebConsoleTest {
     }
 
     @Test
-    public void consoleTimeoutAndShutdownDoNotInterruptGauge() throws Exception {
+    void consoleTimeoutAndShutdownDoNotInterruptGauge() throws Exception {
         useProductionGaugeDeadline();
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -781,25 +785,25 @@ public class ReportingWebConsoleTest {
                 new Hashtable<>(Map.of(MetricSource.NAME, "test")));
         try {
             var gauges = plugin.getConsolidatedRegistry().getGauges();
-            Assert.assertFalse(gauges.containsKey("test:slow"));
-            Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
-            Assert.assertEquals(9, gauges.get("test:ready").getValue());
+            Assertions.assertFalse(gauges.containsKey("test:slow"));
+            Assertions.assertTrue(started.await(5, TimeUnit.SECONDS));
+            Assertions.assertEquals(9, gauges.get("test:ready").getValue());
             plugin.deactivate();
             context.registerService(
                     MetricSource.class,
                     sink -> sink.gauge("new", "Gauge", lateReads::incrementAndGet),
                     new Hashtable<>(Map.of(MetricSource.NAME, "late")));
-            Assert.assertFalse(plugin.getConsolidatedRegistry().getGauges().containsKey("late:new"));
-            Assert.assertEquals(0, lateReads.get());
+            Assertions.assertFalse(plugin.getConsolidatedRegistry().getGauges().containsKey("late:new"));
+            Assertions.assertEquals(0, lateReads.get());
             release.countDown();
-            Assert.assertFalse(interrupted.get(5, TimeUnit.SECONDS));
+            Assertions.assertFalse(interrupted.get(5, TimeUnit.SECONDS));
         } finally {
             release.countDown();
         }
     }
 
     @Test
-    public void doesNotRetryGaugeWhileItsPreviousReadIsStillRunning() throws InterruptedException {
+    void doesNotRetryGaugeWhileItsPreviousReadIsStillRunning() throws InterruptedException {
         useProductionGaugeDeadline();
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -816,25 +820,20 @@ public class ReportingWebConsoleTest {
                 },
                 new Hashtable<>(Map.of(MetricSource.NAME, "test")));
         try {
-            Assert.assertFalse(plugin.getConsolidatedRegistry().getGauges().containsKey("test:stuck"));
-            Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
+            Assertions.assertFalse(plugin.getConsolidatedRegistry().getGauges().containsKey("test:stuck"));
+            Assertions.assertTrue(started.await(5, TimeUnit.SECONDS));
             for (int i = 0; i < 4; i++) {
                 var gauges = plugin.getConsolidatedRegistry().getGauges();
-                Assert.assertFalse(gauges.containsKey("test:stuck"));
+                Assertions.assertFalse(gauges.containsKey("test:stuck"));
             }
-            Assert.assertEquals(1, reads.get());
+            Assertions.assertEquals(1, reads.get());
             release.countDown();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            Gauge<?> recovered;
-            do {
-                recovered = plugin.getConsolidatedRegistry().getGauges().get("test:stuck");
-                if (recovered != null && Integer.valueOf(2).equals(recovered.getValue())) {
-                    break;
-                }
-                TimeUnit.MILLISECONDS.sleep(1);
-            } while (System.nanoTime() - deadline < 0);
-            Assert.assertNotNull(recovered);
-            Assert.assertEquals(2, recovered.getValue());
+            Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+                Gauge<?> recovered =
+                        plugin.getConsolidatedRegistry().getGauges().get("test:stuck");
+                Assertions.assertNotNull(recovered);
+                Assertions.assertEquals(2, recovered.getValue());
+            });
         } finally {
             release.countDown();
         }
@@ -846,7 +845,7 @@ public class ReportingWebConsoleTest {
     }
 
     @Test
-    public void preservesNativeDistributionStatisticsAndTimerUnits() {
+    void preservesNativeDistributionStatisticsAndTimerUnits() {
         MetricRegistry registry = new MetricRegistry();
         Histogram histogram = registry.register("sizes", new Histogram(new UniformReservoir()));
         histogram.update(3);
@@ -857,14 +856,14 @@ public class ReportingWebConsoleTest {
         var parsed = new JSONParser(print(Format.JSON)).getParsed();
         Map<?, ?> histograms = (Map<?, ?>) parsed.get("histograms");
         Map<?, ?> sizes = (Map<?, ?>) histograms.get("sling:sizes");
-        Assert.assertEquals(2, ((Number) sizes.get("count")).intValue());
-        Assert.assertEquals(3, ((Number) sizes.get("min")).intValue());
-        Assert.assertEquals(9, ((Number) sizes.get("max")).intValue());
-        Assert.assertEquals(6, ((Number) sizes.get("p50")).doubleValue(), 0);
+        Assertions.assertEquals(2, ((Number) sizes.get("count")).intValue());
+        Assertions.assertEquals(3, ((Number) sizes.get("min")).intValue());
+        Assertions.assertEquals(9, ((Number) sizes.get("max")).intValue());
+        Assertions.assertEquals(6, ((Number) sizes.get("p50")).doubleValue(), 0);
         Map<?, ?> timers = (Map<?, ?>) parsed.get("timers");
         Map<?, ?> latency = (Map<?, ?>) timers.get("sling:latency");
-        Assert.assertEquals(5, ((Number) latency.get("p50")).doubleValue(), 0);
-        Assert.assertEquals("milliseconds", latency.get("duration_units"));
+        Assertions.assertEquals(5, ((Number) latency.get("p50")).doubleValue(), 0);
+        Assertions.assertEquals("milliseconds", latency.get("duration_units"));
     }
 
     private ServiceRegistration<MetricSource> register(String name, int ranking, long count) {
