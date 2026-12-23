@@ -30,7 +30,6 @@ import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
@@ -596,40 +595,6 @@ class ReportingWebConsoleTest {
             }
         });
         return readings;
-    }
-
-    @Test
-    void limitsCollisionWarningsIndependentlyAndExpiresOldNames() {
-        WarningLimiter warnings = new WarningLimiter();
-        Assertions.assertTrue(warnings.shouldWarn("first", 0));
-        Assertions.assertTrue(warnings.shouldWarn("second", 0));
-        Assertions.assertFalse(warnings.shouldWarn("first", 1));
-        Assertions.assertFalse(warnings.shouldWarn("second", 1));
-        for (int i = 0; i < 254; i++) {
-            Assertions.assertTrue(warnings.shouldWarn("name" + i, 1));
-        }
-        Assertions.assertFalse(warnings.shouldWarn("overflow", 1));
-        Assertions.assertTrue(warnings.shouldWarn("overflow", TimeUnit.MINUTES.toNanos(1)));
-    }
-
-    @Test
-    void allowsOnlyOneConcurrentWarningWhenAKeyExpires() throws Exception {
-        WarningLimiter warnings = new WarningLimiter();
-        Assertions.assertTrue(warnings.shouldWarn("shared", 0));
-        long expiry = TimeUnit.MINUTES.toNanos(1);
-        CyclicBarrier start = new CyclicBarrier(2);
-        ExecutorService callers = Executors.newFixedThreadPool(2);
-        try {
-            var first = callers.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
-                return warnings.shouldWarn("shared", expiry);
-            });
-            start.await(5, TimeUnit.SECONDS);
-            boolean second = warnings.shouldWarn("shared", expiry);
-            Assertions.assertNotEquals(second, first.get(5, TimeUnit.SECONDS));
-        } finally {
-            callers.shutdownNow();
-        }
     }
 
     @Test

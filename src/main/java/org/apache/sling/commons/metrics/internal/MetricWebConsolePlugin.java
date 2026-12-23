@@ -49,6 +49,7 @@ import org.apache.felix.inventory.Format;
 import org.apache.felix.inventory.InventoryPrinter;
 import org.apache.sling.commons.metrics.reporting.MetricSource;
 import org.apache.sling.commons.metrics.reporting.MetricsView;
+import org.apache.sling.commons.metrics.reporting.util.WarningLimiter;
 import org.osgi.framework.Constants;
 import org.osgi.framework.ServiceReference;
 import org.osgi.service.component.annotations.Activate;
@@ -93,7 +94,7 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
     private final transient MetricsView metrics;
     private static final String TEXT_CELL = "<td>%s</td>";
     private static final Logger LOG = LoggerFactory.getLogger(MetricWebConsolePlugin.class);
-    private final transient WarningLimiter collisionWarnings = new WarningLimiter();
+    private final transient WarningLimiter<String> collisionWarnings = new WarningLimiter<>();
     private final transient GaugeReads gaugeReads;
     private final transient MetricTimeUnits timeUnit;
 
@@ -484,7 +485,7 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
     }
 
     private void warnCollision(String name) {
-        if (collisionWarnings.shouldWarn(name, System.nanoTime())) {
+        if (collisionWarnings.tryAcquire(name, System.nanoTime()) == WarningLimiter.Decision.WARN) {
             LOG.warn("Multiple instruments render as metric '{}'", name);
         } else {
             LOG.debug("Multiple instruments render as metric '{}'", name);

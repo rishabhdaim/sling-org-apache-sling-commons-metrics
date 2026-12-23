@@ -32,6 +32,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.codahale.metrics.Gauge;
+import org.apache.sling.commons.metrics.reporting.util.WarningLimiter;
 import org.osgi.framework.Constants;
 import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
@@ -47,7 +48,7 @@ final class GaugeReads implements AutoCloseable {
 
     private final AtomicLong lastTimeout = new AtomicLong();
     private final AtomicLong lastSaturation = new AtomicLong();
-    private final WarningLimiter failures = new WarningLimiter();
+    private final WarningLimiter<String> failures = new WarningLimiter<>();
     private final ConcurrentMap<GaugeKey, Reading> active = new ConcurrentHashMap<>();
     private final long waitMillis;
     private final Runnable onJoin;
@@ -96,7 +97,7 @@ final class GaugeReads implements AutoCloseable {
             return null;
         } catch (ExecutionException e) {
             Object id = source.getProperty(Constants.SERVICE_ID);
-            if (failures.shouldWarn(id + ":" + name, System.nanoTime())) {
+            if (failures.tryAcquire(id + ":" + name, System.nanoTime()) == WarningLimiter.Decision.WARN) {
                 LOG.warn("Unable to read metrics console gauge '{}' from service {}", name, id, e.getCause());
             } else {
                 LOG.debug("Unable to read metrics console gauge '{}' from service {}", name, id, e.getCause());

@@ -35,6 +35,7 @@ import java.util.function.UnaryOperator;
 import com.codahale.metrics.MetricRegistry;
 import org.apache.sling.commons.metrics.reporting.MetricSource;
 import org.apache.sling.commons.metrics.reporting.MetricsView;
+import org.apache.sling.commons.metrics.reporting.util.WarningLimiter;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Constants;
 import org.osgi.framework.ServiceReference;
@@ -59,9 +60,9 @@ public final class AggregatedMetricsView implements MetricsView {
     private static final Logger LOG = LoggerFactory.getLogger(AggregatedMetricsView.class);
     private final RankedServices<MetricRegistry> registries;
     private final RankedServices<MetricSource> sources;
-    private final WarningLimiter collisionWarnings = new WarningLimiter();
-    private final WarningLimiter sourceFailures = new WarningLimiter();
-    private final WarningLimiter renderFailures = new WarningLimiter();
+    private final WarningLimiter<String> collisionWarnings = new WarningLimiter<>();
+    private final WarningLimiter<String> sourceFailures = new WarningLimiter<>();
+    private final WarningLimiter<String> renderFailures = new WarningLimiter<>();
 
     /**
      * Tracks native registries and adapter services in the reporting bundle's class space.
@@ -142,7 +143,7 @@ public final class AggregatedMetricsView implements MetricsView {
     // private helper methods.
 
     private void warnCollision(String qualified) {
-        if (collisionWarnings.shouldWarn(qualified, System.nanoTime())) {
+        if (collisionWarnings.tryAcquire(qualified, System.nanoTime()) == WarningLimiter.Decision.WARN) {
             LOG.warn("Duplicate Metric name found {}", qualified);
         } else {
             LOG.debug("Duplicate Metric name found {}", qualified);
@@ -161,7 +162,7 @@ public final class AggregatedMetricsView implements MetricsView {
             source.collect(batch);
         } catch (RuntimeException | LinkageError e) {
             long id = serviceId(reference);
-            if (sourceFailures.shouldWarn(Long.toString(id), System.nanoTime())) {
+            if (sourceFailures.tryAcquire(Long.toString(id), System.nanoTime()) == WarningLimiter.Decision.WARN) {
                 LOG.warn("Unable to collect metric source '{}' (service {})", registry, id, e);
             } else {
                 LOG.debug("Unable to collect metric source '{}' (service {})", registry, id, e);
@@ -189,7 +190,7 @@ public final class AggregatedMetricsView implements MetricsView {
             }
         } catch (RuntimeException | LinkageError e) {
             long id = serviceId(reference);
-            if (renderFailures.shouldWarn(id + ":" + name, System.nanoTime())) {
+            if (renderFailures.tryAcquire(id + ":" + name, System.nanoTime()) == WarningLimiter.Decision.WARN) {
                 LOG.warn("Unable to render metric '{}' from service {}", name, id, e);
             } else {
                 LOG.debug("Unable to render metric '{}' from service {}", name, id, e);
