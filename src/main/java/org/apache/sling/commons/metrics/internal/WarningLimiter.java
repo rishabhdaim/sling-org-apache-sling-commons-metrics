@@ -23,26 +23,26 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Limits duplicate-metric warnings to once per name per minute using a bounded, thread-safe history.
- * Suppresses warnings for new names when the history is full and no expired entries can be removed.
+ * Limits warnings to once per key per minute using a bounded, thread-safe history.
+ * Suppresses warnings for new keys when the history is full and no expired entries can be removed.
  */
-final class CollisionWarnings {
-    private static final int MAX_NAMES = 256;
+final class WarningLimiter {
+    private static final int MAX_KEYS = 256;
     private static final long INTERVAL = TimeUnit.MINUTES.toNanos(1);
     private final Map<String, Long> lastWarnings = new HashMap<>();
 
-    synchronized boolean shouldWarn(String name, long now) {
-        Long previous = lastWarnings.get(name);
+    synchronized boolean shouldWarn(String key, long now) {
+        Long previous = lastWarnings.get(key);
         if (previous != null && now - previous < INTERVAL) {
             return false;
         }
-        if (previous == null && lastWarnings.size() >= MAX_NAMES) {
+        if (previous == null && lastWarnings.size() >= MAX_KEYS) {
             lastWarnings.values().removeIf(timestamp -> now - timestamp >= INTERVAL);
-            if (lastWarnings.size() >= MAX_NAMES) {
+            if (lastWarnings.size() >= MAX_KEYS) {
                 return false;
             }
         }
-        lastWarnings.put(name, now);
+        lastWarnings.put(key, now);
         return true;
     }
 }

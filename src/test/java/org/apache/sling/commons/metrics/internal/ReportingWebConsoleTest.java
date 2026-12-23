@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -47,11 +48,13 @@ import org.apache.felix.inventory.Format;
 import org.apache.felix.utils.json.JSONParser;
 import org.apache.sling.commons.metrics.reporting.MetricSource;
 import org.apache.sling.commons.metrics.reporting.MetricsView;
-import org.apache.sling.testing.mock.osgi.MockOsgi;
-import org.junit.After;
+import org.apache.sling.testing.mock.osgi.junit5.OsgiContext;
+import org.apache.sling.testing.mock.osgi.junit5.OsgiContextExtension;
 import org.junit.Assert;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalAnswers;
 import org.mockito.Mockito;
 import org.osgi.framework.BundleContext;
@@ -61,23 +64,24 @@ import org.osgi.framework.ServiceReference;
 import org.osgi.framework.ServiceRegistration;
 
 /** Tests reporting services in {@link MetricWebConsolePlugin}. */
+@ExtendWith(OsgiContextExtension.class)
 public class ReportingWebConsoleTest {
+    private final OsgiContext osgi = new OsgiContext();
     private BundleContext context;
     private AggregatedMetricsView view;
     private MetricWebConsolePlugin plugin;
 
-    @Before
+    @BeforeEach
     public void setUp() {
-        context = MockOsgi.newBundleContext();
+        context = osgi.bundleContext();
         view = new AggregatedMetricsView(context);
         plugin = new MetricWebConsolePlugin(view, new GaugeReads(5000));
     }
 
-    @After
+    @AfterEach
     public void tearDown() {
         plugin.deactivate();
         view.deactivate();
-        MockOsgi.shutdown(context);
     }
 
     @Test
@@ -591,7 +595,7 @@ public class ReportingWebConsoleTest {
 
     @Test
     public void limitsCollisionWarningsIndependentlyAndExpiresOldNames() {
-        CollisionWarnings warnings = new CollisionWarnings();
+        WarningLimiter warnings = new WarningLimiter();
         Assert.assertTrue(warnings.shouldWarn("first", 0));
         Assert.assertTrue(warnings.shouldWarn("second", 0));
         Assert.assertFalse(warnings.shouldWarn("first", 1));
@@ -752,19 +756,23 @@ public class ReportingWebConsoleTest {
     }
 
     @Test
-    public void interruptsTimedOutGaugeAndStillReadsOtherGauges() throws InterruptedException {
+    public void consoleTimeoutAndShutdownDoNotInterruptGauge() throws Exception {
         useProductionGaugeDeadline();
-        CountDownLatch interrupted = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
+        CompletableFuture<Boolean> interrupted = new CompletableFuture<>();
+        AtomicInteger lateReads = new AtomicInteger();
         context.registerService(
                 MetricSource.class,
                 sink -> {
                     sink.gauge("slow", "Gauge", () -> {
+                        started.countDown();
                         try {
                             release.await();
+                            interrupted.complete(Thread.currentThread().isInterrupted());
                         } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            interrupted.countDown();
+                            interrupted.complete(true);
+                            throw e;
                         }
                         return 1;
                     });
@@ -774,43 +782,59 @@ public class ReportingWebConsoleTest {
         try {
             var gauges = plugin.getConsolidatedRegistry().getGauges();
             Assert.assertFalse(gauges.containsKey("test:slow"));
-            Assert.assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+            Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
             Assert.assertEquals(9, gauges.get("test:ready").getValue());
+            plugin.deactivate();
+            context.registerService(
+                    MetricSource.class,
+                    sink -> sink.gauge("new", "Gauge", lateReads::incrementAndGet),
+                    new Hashtable<>(Map.of(MetricSource.NAME, "late")));
+            Assert.assertFalse(plugin.getConsolidatedRegistry().getGauges().containsKey("late:new"));
+            Assert.assertEquals(0, lateReads.get());
+            release.countDown();
+            Assert.assertFalse(interrupted.get(5, TimeUnit.SECONDS));
         } finally {
             release.countDown();
         }
     }
 
     @Test
-    public void doesNotRetryGaugeWhileItsPreviousReadIgnoresCancellation() throws InterruptedException {
+    public void doesNotRetryGaugeWhileItsPreviousReadIsStillRunning() throws InterruptedException {
         useProductionGaugeDeadline();
-        CountDownLatch interrupted = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger reads = new AtomicInteger();
         context.registerService(
                 MetricSource.class,
                 sink -> {
                     sink.gauge("stuck", "Gauge", () -> {
-                        reads.incrementAndGet();
-                        while (release.getCount() > 0) {
-                            try {
-                                release.await();
-                            } catch (InterruptedException e) {
-                                interrupted.countDown();
-                            }
-                        }
-                        return 1;
+                        int invocation = reads.incrementAndGet();
+                        started.countDown();
+                        release.await();
+                        return invocation == 1 ? 1 : 2;
                     });
                 },
                 new Hashtable<>(Map.of(MetricSource.NAME, "test")));
         try {
             Assert.assertFalse(plugin.getConsolidatedRegistry().getGauges().containsKey("test:stuck"));
-            Assert.assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+            Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
             for (int i = 0; i < 4; i++) {
                 var gauges = plugin.getConsolidatedRegistry().getGauges();
                 Assert.assertFalse(gauges.containsKey("test:stuck"));
             }
             Assert.assertEquals(1, reads.get());
+            release.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            Gauge<?> recovered;
+            do {
+                recovered = plugin.getConsolidatedRegistry().getGauges().get("test:stuck");
+                if (recovered != null && Integer.valueOf(2).equals(recovered.getValue())) {
+                    break;
+                }
+                TimeUnit.MILLISECONDS.sleep(1);
+            } while (System.nanoTime() - deadline < 0);
+            Assert.assertNotNull(recovered);
+            Assert.assertEquals(2, recovered.getValue());
         } finally {
             release.countDown();
         }

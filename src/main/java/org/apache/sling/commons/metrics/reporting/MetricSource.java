@@ -67,7 +67,7 @@ public interface MetricSource {
          * Receives a gauge. The reader decides when and how long to wait for the value.
          * @param name original metric name
          * @param type diagnostic description of the source instrument
-         * @param value deferred scalar read; use bounded work and handle interruption safely
+         * @param value deferred scalar read; use bounded work because a reader may stop waiting before it completes
          */
         void gauge(String name, String type, Callable<?> value);
 

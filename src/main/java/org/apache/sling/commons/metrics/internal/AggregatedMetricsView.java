@@ -59,7 +59,9 @@ public final class AggregatedMetricsView implements MetricsView {
     private static final Logger LOG = LoggerFactory.getLogger(AggregatedMetricsView.class);
     private final RankedServices<MetricRegistry> registries;
     private final RankedServices<MetricSource> sources;
-    private final CollisionWarnings collisionWarnings = new CollisionWarnings();
+    private final WarningLimiter collisionWarnings = new WarningLimiter();
+    private final WarningLimiter sourceFailures = new WarningLimiter();
+    private final WarningLimiter renderFailures = new WarningLimiter();
 
     /**
      * Tracks native registries and adapter services in the reporting bundle's class space.
@@ -147,7 +149,7 @@ public final class AggregatedMetricsView implements MetricsView {
         }
     }
 
-    private static void offer(
+    private void offer(
             Reader reader,
             Map<RegistryKey, Set<String>> accepted,
             String registry,
@@ -158,14 +160,19 @@ public final class AggregatedMetricsView implements MetricsView {
         try {
             source.collect(batch);
         } catch (RuntimeException | LinkageError e) {
-            LOG.warn("Unable to collect metric source '{}' (service {})", registry, serviceId(reference), e);
+            long id = serviceId(reference);
+            if (sourceFailures.shouldWarn(Long.toString(id), System.nanoTime())) {
+                LOG.warn("Unable to collect metric source '{}' (service {})", registry, id, e);
+            } else {
+                LOG.debug("Unable to collect metric source '{}' (service {})", registry, id, e);
+            }
             return;
         }
         // Publish only after the source has completed, so failed sources cannot claim a metric.
         batch.readings.forEach((name, reading) -> offerReading(reader, names, registry, reference, name, reading));
     }
 
-    private static boolean offerReading(
+    private boolean offerReading(
             Reader reader,
             Set<String> accepted,
             String registry,
@@ -181,7 +188,12 @@ public final class AggregatedMetricsView implements MetricsView {
                 return true;
             }
         } catch (RuntimeException | LinkageError e) {
-            LOG.warn("Unable to render metric '{}' from service {}", name, serviceId(reference), e);
+            long id = serviceId(reference);
+            if (renderFailures.shouldWarn(id + ":" + name, System.nanoTime())) {
+                LOG.warn("Unable to render metric '{}' from service {}", name, id, e);
+            } else {
+                LOG.debug("Unable to render metric '{}' from service {}", name, id, e);
+            }
         }
         return false;
     }

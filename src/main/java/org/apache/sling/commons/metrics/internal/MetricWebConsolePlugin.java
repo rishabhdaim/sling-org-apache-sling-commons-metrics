@@ -92,7 +92,7 @@ public class MetricWebConsolePlugin extends HttpServlet implements InventoryPrin
     private final transient MetricsView metrics;
     private static final String TEXT_CELL = "<td>%s</td>";
     private static final Logger LOG = LoggerFactory.getLogger(MetricWebConsolePlugin.class);
-    private final transient CollisionWarnings collisionWarnings = new CollisionWarnings();
+    private final transient WarningLimiter collisionWarnings = new WarningLimiter();
     private final transient GaugeReads gaugeReads;
     private final transient MetricTimeUnits timeUnit;
 

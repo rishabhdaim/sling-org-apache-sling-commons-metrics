@@ -29,24 +29,25 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.codahale.metrics.Gauge;
+import org.osgi.framework.Constants;
 import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Runs console gauge reads on a bounded worker pool without queuing behind blocked providers.
- * Shares in-flight reads for the same source and name, limits each caller's wait, and cancels
- * reads when no callers remain. Failed, timed-out, or rejected reads yield no gauge.
+ * Shares in-flight reads for the same source and name and limits each caller's wait
+ * without interrupting the provider. Failed, timed-out, or rejected reads yield no gauge.
  */
 final class GaugeReads implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(GaugeReads.class);
 
     private final AtomicLong lastTimeout = new AtomicLong();
     private final AtomicLong lastSaturation = new AtomicLong();
+    private final WarningLimiter failures = new WarningLimiter();
     private final ConcurrentMap<GaugeKey, Reading> active = new ConcurrentHashMap<>();
     private final long waitMillis;
     private final Runnable onJoin;
@@ -75,14 +76,9 @@ final class GaugeReads implements AutoCloseable {
     Gauge<Object> read(ServiceReference<?> source, String name, Callable<?> gauge) {
         GaugeKey key = new GaugeKey(source, name);
         Reading candidate = new Reading(key, gauge);
-        Reading value = active.compute(key, (unused, existing) -> {
-            if (existing == null) {
-                return candidate;
-            }
-            existing.waiters++;
-            return existing;
-        });
-        boolean owner = value == candidate;
+        Reading existing = active.putIfAbsent(key, candidate);
+        boolean owner = existing == null;
+        Reading value = owner ? candidate : existing;
         if (owner && !submit(key, candidate)) {
             return null;
         }
@@ -99,16 +95,12 @@ final class GaugeReads implements AutoCloseable {
         } catch (CancellationException e) {
             return null;
         } catch (ExecutionException e) {
-            if (value.failureLogged.compareAndSet(false, true)) {
-                LOG.warn("Unable to read metrics console gauge {}", name, e.getCause());
+            Object id = source.getProperty(Constants.SERVICE_ID);
+            if (failures.shouldWarn(id + ":" + name, System.nanoTime())) {
+                LOG.warn("Unable to read metrics console gauge '{}' from service {}", name, id, e.getCause());
+            } else {
+                LOG.debug("Unable to read metrics console gauge '{}' from service {}", name, id, e.getCause());
             }
-        } finally {
-            active.computeIfPresent(key, (unused, current) -> {
-                if (current == value && --current.waiters == 0) {
-                    current.cancel(true);
-                }
-                return current;
-            });
         }
         return null;
     }
@@ -130,14 +122,8 @@ final class GaugeReads implements AutoCloseable {
         }
     }
 
-    /**
-     * Tracks waiters and failure logging for a shared gauge evaluation.
-     * Keeps the read active until execution exits, even if cancellation completes the future earlier.
-     */
     private final class Reading extends FutureTask<Object> {
         private final GaugeKey key;
-        private final AtomicBoolean failureLogged = new AtomicBoolean();
-        private int waiters = 1;
 
         private Reading(GaugeKey key, Callable<?> gauge) {
             super(gauge::call);
@@ -149,16 +135,15 @@ final class GaugeReads implements AutoCloseable {
             try {
                 super.run();
             } finally {
-                // Cancellation can finish the future before the provider stops.
                 active.remove(key, this);
             }
         }
     }
 
-    /** Interrupts any reads still running when the console stops. */
+    /** Stops accepting gauge work without interrupting running providers. */
     @Override
     public void close() {
-        executor.shutdownNow();
+        executor.shutdown();
     }
 
     private static void warn(AtomicLong lastWarning, String message, String name) {
