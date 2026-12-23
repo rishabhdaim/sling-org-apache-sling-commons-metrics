@@ -29,9 +29,9 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicLong;
 
 import com.codahale.metrics.Gauge;
+import org.apache.sling.commons.metrics.reporting.util.WarningCooldown;
 import org.apache.sling.commons.metrics.reporting.util.WarningLimiter;
 import org.osgi.framework.Constants;
 import org.osgi.framework.ServiceReference;
@@ -46,8 +46,8 @@ import org.slf4j.LoggerFactory;
 final class GaugeReads implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(GaugeReads.class);
 
-    private final AtomicLong lastTimeout = new AtomicLong();
-    private final AtomicLong lastSaturation = new AtomicLong();
+    private final WarningCooldown timeoutWarnings = new WarningCooldown();
+    private final WarningCooldown saturationWarnings = new WarningCooldown();
     private final WarningLimiter<String> failures = new WarningLimiter<>();
     private final ConcurrentMap<GaugeKey, Reading> active = new ConcurrentHashMap<>();
     private final long waitMillis;
@@ -90,7 +90,7 @@ final class GaugeReads implements AutoCloseable {
             Object result = value.get(waitMillis, TimeUnit.MILLISECONDS);
             return () -> result;
         } catch (TimeoutException e) {
-            warn(lastTimeout, "Timed out reading metrics console gauge {}", name);
+            warn(timeoutWarnings, "Timed out reading metrics console gauge {}", name);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (CancellationException e) {
@@ -113,7 +113,7 @@ final class GaugeReads implements AutoCloseable {
             submitted = true;
             return true;
         } catch (RejectedExecutionException e) {
-            warn(lastSaturation, "No worker available to read metrics console gauge {}", key.name());
+            warn(saturationWarnings, "No worker available to read metrics console gauge {}", key.name());
             return false;
         } finally {
             if (!submitted) {
@@ -147,10 +147,8 @@ final class GaugeReads implements AutoCloseable {
         executor.shutdown();
     }
 
-    private static void warn(AtomicLong lastWarning, String message, String name) {
-        long now = System.nanoTime();
-        long last = lastWarning.get();
-        if ((last == 0 || now - last >= TimeUnit.MINUTES.toNanos(1)) && lastWarning.compareAndSet(last, now)) {
+    private static void warn(WarningCooldown cooldown, String message, String name) {
+        if (cooldown.tryAcquire(System.nanoTime())) {
             LOG.warn(message, name);
         }
     }
