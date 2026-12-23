@@ -18,8 +18,8 @@
  */
 package org.apache.sling.commons.metrics.internal;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -29,20 +29,29 @@ import java.util.concurrent.TimeUnit;
 final class WarningLimiter {
     private static final int MAX_KEYS = 256;
     private static final long INTERVAL = TimeUnit.MINUTES.toNanos(1);
-    private final Map<String, Long> lastWarnings = new HashMap<>();
+    private final ConcurrentMap<String, Long> lastWarnings = new ConcurrentHashMap<>();
 
-    synchronized boolean shouldWarn(String key, long now) {
-        Long previous = lastWarnings.get(key);
-        if (previous != null && now - previous < INTERVAL) {
+    boolean shouldWarn(String key, long now) {
+        if (isRecent(lastWarnings.get(key), now)) {
             return false;
         }
-        if (previous == null && lastWarnings.size() >= MAX_KEYS) {
-            lastWarnings.values().removeIf(timestamp -> now - timestamp >= INTERVAL);
-            if (lastWarnings.size() >= MAX_KEYS) {
+        synchronized (lastWarnings) {
+            Long previous = lastWarnings.get(key);
+            if (isRecent(previous, now)) {
                 return false;
             }
+            if (previous == null && lastWarnings.size() >= MAX_KEYS) {
+                lastWarnings.values().removeIf(timestamp -> !isRecent(timestamp, now));
+                if (lastWarnings.size() >= MAX_KEYS) {
+                    return false;
+                }
+            }
+            lastWarnings.put(key, now);
+            return true;
         }
-        lastWarnings.put(key, now);
-        return true;
+    }
+
+    private static boolean isRecent(Long previous, long now) {
+        return previous != null && now - previous < INTERVAL;
     }
 }

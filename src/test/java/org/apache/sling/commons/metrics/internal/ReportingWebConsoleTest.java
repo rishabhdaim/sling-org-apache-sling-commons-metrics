@@ -30,6 +30,7 @@ import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
@@ -609,6 +610,26 @@ class ReportingWebConsoleTest {
         }
         Assertions.assertFalse(warnings.shouldWarn("overflow", 1));
         Assertions.assertTrue(warnings.shouldWarn("overflow", TimeUnit.MINUTES.toNanos(1)));
+    }
+
+    @Test
+    void allowsOnlyOneConcurrentWarningWhenAKeyExpires() throws Exception {
+        WarningLimiter warnings = new WarningLimiter();
+        Assertions.assertTrue(warnings.shouldWarn("shared", 0));
+        long expiry = TimeUnit.MINUTES.toNanos(1);
+        CyclicBarrier start = new CyclicBarrier(2);
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        try {
+            var first = callers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return warnings.shouldWarn("shared", expiry);
+            });
+            start.await(5, TimeUnit.SECONDS);
+            boolean second = warnings.shouldWarn("shared", expiry);
+            Assertions.assertNotEquals(second, first.get(5, TimeUnit.SECONDS));
+        } finally {
+            callers.shutdownNow();
+        }
     }
 
     @Test
